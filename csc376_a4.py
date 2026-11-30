@@ -10,6 +10,14 @@ from csc376_franky import FrankaJointTrajectoryController
 import shelf_turn  # smooth shelf turn through our taught points (FK + IK), see shelf_turn.py
 import ik_moves    # straight-line moves with our own IK, and putting the spoon back, see ik_moves.py
 import course_concepts  # our DH/PoE FK, Jacobian, IK, collision check and tracking, see course_concepts.py
+import cup_camera       # depth camera: is the cup really there? see cup_camera.py
+
+# Where the robot holds the camera above each cup's spot to check for it (one per cup,
+# in the order of cup_values). None = 15 cm straight above that cup's grasp pose, same
+# hand orientation. Teach real ones (camera looking down at the cup) with
+# record_joint_config.py and paste the joint angles here.
+CUP_LOOK_POSES = [None, None, None]
+LOOK_HEIGHT = 0.15  # [m], for the None default
 
 # Speed presets for move_arm: (velocity, acceleration, jerk) 
 FAST = (0.15, 0.05, 0.10)     # free moves: nothing in the gripper, or an empty spoon
@@ -72,11 +80,26 @@ def main():
     visualizer = RtbVisualizer(panda_rtb_model, q_start, real_robot=csc376_franky_robot)
     cup_values = [[ 0.2974 , 0.9507, -0.5666, -2.214 , -0.0652 , 1.5174 , 0.3292], [0.0714, 0.7686, -0.0928, -2.3038, 0.0203, 1.497, 0.7049], [ 0.237 ,  0.765  , 0.0621 ,-2.2566  ,0.3139 , 1.4961  ,0.8341]]
 
+    # The depth camera stays open for the whole loop (None if it is not available:
+    # then every cup is grabbed without checking, as before)
+    camera = cup_camera.open_camera()
+
     # Position cups on the turntable:
     for i in range(len(cup_values)):
         # Moves to starting position in front of cups
         se3_target = panda_rtb_model.fkine([ 0.1034  ,0.9171 ,-0.0998, -1.8636, 0.0514 , 1.19   , 0.7142])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *FAST)
+
+        # Look at the cup's spot with the depth camera; no cup there -> skip to the next cup
+        # (the shelf is not turned either, so the next cup goes to the same free place)
+        if camera is not None:
+            if CUP_LOOK_POSES[i] is None:
+                se3_target = SE3.Tz(LOOK_HEIGHT) * panda_rtb_model.fkine(cup_values[i])
+            else:
+                se3_target = panda_rtb_model.fkine(CUP_LOOK_POSES[i])
+            move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
+            if not camera.cup_present(f"cup {i + 1}"):
+                continue
 
         # Moves to grab the cup (depending on which loop iteration it is on)
         se3_target = panda_rtb_model.fkine(cup_values[i])
@@ -131,6 +154,9 @@ def main():
         # Move back to the starting position
         se3_target = panda_rtb_model.fkine([-0.0296 , 0.8752 ,-0.6361 ,-2.6688 ,-2.3438 , 1.8078 , 1.3451])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
+
+    if camera is not None:
+        camera.stop()
 
     # Place cup, not working atm
     # se3_target = panda_rtb_model.fkine([ 0.2651,  1.2926, -0.8798, -1.8775, -2.5912,  2.2531,  1.4068])
