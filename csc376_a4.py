@@ -1,5 +1,6 @@
 import numpy as np
 import roboticstoolbox as rtb
+import pyrealsense2 as rs
 from csc376_franky.vizualizer import RtbVisualizer
 from csc376_franky.motion_generator import RuckigMotionGenerator
 from csc376_franky import Gripper
@@ -66,6 +67,16 @@ def main():
     csc376_franky_robot.move_home(0.2) # Move home
     csc376_gripper.open(0.1)
 
+    
+    # Create a context object. This object owns the handles to all connected realsense devices
+    pipeline = rs.pipeline()
+
+    # Configure streams
+    config = rs.config()
+    config.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 30)
+
+    # Start streaming
+    pipeline.start(config)
 
     q_start = csc376_franky_robot.get_current_joint_positions()
     # The translucent blue Panda shows where the real robot is
@@ -81,7 +92,24 @@ def main():
         # Moves to grab the cup (depending on which loop iteration it is on)
         se3_target = panda_rtb_model.fkine(cup_values[i])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
-
+        frames = pipeline.wait_for_frames()
+        depth = frames.get_depth_frame()
+        # cup 1 [ 0.0494, -0.5326, -0.1448, -2.8835, -0.1001,  2.0744,  0.8117]
+        # cup 2 [ 0.054 , -0.2544, -0.1225, -2.669 , -0.0406,  1.9801,  0.7416]
+        # cup 3 [ 0.0429, -0.4436,  0.3092, -2.7697,  0.2838,  1.9792,  0.9286]
+        coverage = [0]*64
+        for y in range(480):
+            for x in range(640):
+                dist = depth.get_distance(x, y)
+                if 0 < dist and dist < 1:
+                    coverage[x//10] += 1
+            
+            if y%20 is 19:
+                line = ""
+                for c in coverage:
+                    line += " .:nhBXWW"[c//25]
+                coverage = [0]*64
+                print(line)
         # Grabs the cup
         csc376_gripper.grasp(0.017, 0.07995638996362686, 0.5)
 
