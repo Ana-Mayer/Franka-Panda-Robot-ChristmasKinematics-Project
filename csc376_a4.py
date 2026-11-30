@@ -81,35 +81,37 @@ def main():
     q_start = csc376_franky_robot.get_current_joint_positions()
     # The translucent blue Panda shows where the real robot is
     visualizer = RtbVisualizer(panda_rtb_model, q_start, real_robot=csc376_franky_robot)
+    cup_depth_values = [[ 0.0494, -0.5326, -0.1448, -2.8835, -0.1001,  2.0744,  0.8117], [ 0.054 , -0.2544, -0.1225, -2.669 , -0.0406,  1.9801,  0.7416], [ 0.0429, -0.4436,  0.3092, -2.7697,  0.2838,  1.9792,  0.9286]]
     cup_values = [[ 0.2974 , 0.9507, -0.5666, -2.214 , -0.0652 , 1.5174 , 0.3292], [0.0714, 0.7686, -0.0928, -2.3038, 0.0203, 1.497, 0.7049], [ 0.237 ,  0.765  , 0.0621 ,-2.2566  ,0.3139 , 1.4961  ,0.8341]]
 
     # Position cups on the turntable:
     for i in range(len(cup_values)):
+        depth_values = []
         # Moves to starting position in front of cups
         se3_target = panda_rtb_model.fkine([ 0.1034  ,0.9171 ,-0.0998, -1.8636, 0.0514 , 1.19   , 0.7142])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *FAST)
 
+        # Moves to check if cup is in place (depending on which loop iteration it is on)
+        se3_target = panda_rtb_model.fkine(cup_depth_values[i])
+        move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
+
+        # Record the depth values around the center of the camera's image 5 times to detect cup
+        # 5 iterations are used to ensure the depth frame is as up to date as possible
+        for i in range(5):
+            frames = pipeline.wait_for_frames()
+            depth = frames.get_depth_frame()
+            for y in range(238, 242):
+                for x in range(318, 322):
+                    depth_values.append(depth.get_distance(x, y))
+
+        # If nothing is detected in the designated area, ignore this cup and move on to the next one
+        if (min(depth_values) == 0.0):
+            continue
+        
         # Moves to grab the cup (depending on which loop iteration it is on)
         se3_target = panda_rtb_model.fkine(cup_values[i])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
-        frames = pipeline.wait_for_frames()
-        depth = frames.get_depth_frame()
-        # cup 1 [ 0.0494, -0.5326, -0.1448, -2.8835, -0.1001,  2.0744,  0.8117]
-        # cup 2 [ 0.054 , -0.2544, -0.1225, -2.669 , -0.0406,  1.9801,  0.7416]
-        # cup 3 [ 0.0429, -0.4436,  0.3092, -2.7697,  0.2838,  1.9792,  0.9286]
-        coverage = [0]*64
-        for y in range(480):
-            for x in range(640):
-                dist = depth.get_distance(x, y)
-                if 0 < dist and dist < 1:
-                    coverage[x//10] += 1
-            
-            if y%20 is 19:
-                line = ""
-                for c in coverage:
-                    line += " .:nhBXWW"[c//25]
-                coverage = [0]*64
-                print(line)
+
         # Grabs the cup
         csc376_gripper.grasp(0.017, 0.07995638996362686, 0.5)
 
@@ -136,7 +138,7 @@ def main():
         if (i == len(cup_values) - 1):
             se3_target = panda_rtb_model.fkine([ 0.1034  ,0.9171 ,-0.0998, -1.8636, 0.0514 , 1.19   , 0.7142])
             move_arm(motion_generator, csc376_franky_robot, se3_target, *FAST)
-            break;
+            break
 
         # Move the robot arm to position itself in front of the turntable cylinder
         se3_target = panda_rtb_model.fkine([ 0.1046 , 1.103  ,-0.6042 ,-1.7349, -0.9421 , 1.8784,  0.1902])
