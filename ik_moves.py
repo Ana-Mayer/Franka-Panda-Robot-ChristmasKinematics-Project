@@ -14,6 +14,7 @@ not to taught joint angles:
 import numpy as np
 from spatialmath import SE3
 
+import course_concepts
 from shelf_turn import DT, check_trajectory, smooth_fraction, solve_ik
 
 LINE_SPEED = 0.05        # top speed of the gripper along a line [m/s]
@@ -56,6 +57,7 @@ def move_line(robot, panda, T_goal, name, speed=LINE_SPEED, turn_speed=TURN_SPEE
     q_traj, dt = plan_line(panda, q_now, T_goal, speed, turn_speed)
     check_trajectory(panda, q_traj, dt, name)
     robot.run_joint_trajectory(q_traj, dt)
+    course_concepts.report_tracking(robot, q_traj[-1], name)
 
 
 def return_spoon(robot, panda, gripper, q_spoon_grab, q_spoon_lift):

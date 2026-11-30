@@ -9,6 +9,7 @@ from csc376_franky import FrankaJointTrajectoryController
 
 import shelf_turn  # smooth shelf turn through our taught points (FK + IK), see shelf_turn.py
 import ik_moves    # straight-line moves with our own IK, and putting the spoon back, see ik_moves.py
+import course_concepts  # our DH/PoE FK, Jacobian, IK, collision check and tracking, see course_concepts.py
 
 # Speed presets for move_arm: (velocity, acceleration, jerk) 
 FAST = (0.15, 0.05, 0.10)     # free moves: nothing in the gripper, or an empty spoon
@@ -32,9 +33,18 @@ def move_arm(motion_generator, csc376_franky_robot, se3_target, relative_vel_fac
                                                                               relative_vel_factor, relative_acc_factor, relative_jerk_factor) # Interpolation and trajectory parameterization
     q_traj = motion_generator.cartesian_pose_to_joint_trajectory(panda_rtb_model, q_start, cartesian_traj)
 
+    # Before it runs: gripper speed and singularities (Jacobian) and the table collision check
+    move_arm.count += 1
+    name = f"move {move_arm.count}"
+    course_concepts.analyze_trajectory(q_traj, dt, name, step=5)
+
     # input("Press enter, to run in visualizer\n")
     # visualizer.run_joint_trajectory(q_traj, dt)
     csc376_franky_robot.run_joint_trajectory(q_traj, dt)
+    course_concepts.report_tracking(csc376_franky_robot, q_traj[-1], name)  # control: tracking error
+
+
+move_arm.count = 0  # numbers the moves in the printout
 
 def main():
     np.set_printoptions(precision=4, suppress=True,)
@@ -44,6 +54,10 @@ def main():
     # II. RTB, Ruckig, csc376_franky, and Visualizer setup
     panda_rtb_model = rtb.models.Panda()
     motion_generator = RuckigMotionGenerator()
+
+    # Check our own FK (DH and PoE), Jacobian and IK against the toolbox before anything moves
+    course_concepts.self_check(panda_rtb_model, [Q_SPOON_GRAB, Q_SPOON_LIFT, Q_SPOON_AT_CUP, Q_SPOON_BY_SUGAR]
+                               + shelf_turn.TAUGHT_TURN_POINTS + [shelf_turn.Q_LEG_END])
 
     csc376_franky_robot = FrankaJointTrajectoryController() # The robot server on this station's miniPC
     csc376_gripper = Gripper() # the robot gripper object that we will utilize to open/close to gripper

@@ -24,6 +24,8 @@ from scipy.interpolate import PchipInterpolator
 from scipy.spatial.transform import Rotation
 from spatialmath import SE3
 
+import course_concepts  # our FK / Jacobian / IK / collision check / tracking (see that file)
+
 # ---------------------------------------------------------------- settings ---
 # x, y of the shelf's centre [m], robot base frame. None = fit it to the taught points
 # (fit_center below). The old hand-measured (0.2586, -0.5892) was about 4 cm off.
@@ -147,6 +149,7 @@ class ShelfCurve:
         self.leg_end_angle = angles[-1]  # the taught end position
         self.end_angle = angles[-1] + np.radians(EXTRA_PUSH_DEG)  # where PUSH stops
         self.height = min(np.r_[turn[:, 2], end[2]])   # one height: the lowest point's
+        self.start_height = turn[0, 2]                  # where the gripper really is at the grasp
 
         # distance from the centre: through every point, the end included
         self.distance = PchipInterpolator(angles, np.r_[turn[:, 1], end[1]])
@@ -170,7 +173,9 @@ class ShelfCurve:
         w = smooth_fraction(np.clip((angle - self.start_angle) / np.radians(LEVEL_BLEND_DEG), 0.0, 1.0))
         R_levelled = Rotation.from_rotvec(w * self.level_fix).as_matrix() @ self.R_grasp
         R = SE3.Rz(h).R @ R_levelled                            # turn the hand about the vertical
-        return SE3.Rt(R, [x, y, self.height])
+        # go to the curve's height gradually too (a jump at the first step jolts the arm)
+        z = self.start_height + w * (self.height - self.start_height)
+        return SE3.Rt(R, [x, y, z])
 
 
 # --------------------------------------- step 3: time steps + inverse kinematics ---
@@ -181,7 +186,14 @@ def joint_margin(panda, q):
 
 
 def solve_ik(panda, T, q_seed):
-    """Joint angles for pose T, starting the search from q_seed (the previous point)."""
+    """
+    Joint angles for pose T, starting the search from q_seed (the previous point).
+    Our own damped-least-squares IK (course_concepts.ik_dls); the toolbox's
+    ikine_LM only if ours does not converge.
+    """
+    q, ok = course_concepts.ik_dls(T, q_seed)
+    if ok:
+        return q
     sol = panda.ikine_LM(T, q0=q_seed, joint_limits=True)
     if not sol.success:
         raise RuntimeError(f"IK found no solution for the gripper at {np.round(T.t, 4)}")
@@ -233,6 +245,8 @@ def check_trajectory(panda, q_traj, dt, name):
         raise RuntimeError(f"{name}: too fast; lower GRIPPER_SPEED")
     if worst_acc > 1.0:
         raise RuntimeError(f"{name}: a joint's speed changes too abruptly; lower GRIPPER_SPEED")
+    # velocity kinematics (gripper speed, singularities) and the table collision check
+    course_concepts.analyze_trajectory(q_traj, dt, name)
 
 
 def plan_shelf_turn(panda, q_now, turn_points=TAUGHT_TURN_POINTS, q_end=Q_LEG_END,
@@ -275,6 +289,7 @@ def run_shelf_turn(robot, panda, visualizer=None):
     for name, q_traj, dt in plans:
         print(f"Running {name}")
         robot.run_joint_trajectory(q_traj, dt)
+        course_concepts.report_tracking(robot, q_traj[-1], name)
     print("Shelf turn done.")
     return plans
 
