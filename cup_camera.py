@@ -7,55 +7,65 @@ measure. Seen from our camera poses, a cup shows up as a HOLE: an area with no
 reading within 1 m (see the `img` file: the blank area in the middle of each map).
 An empty spot shows the table, which the camera reads everywhere.
 
-So we measure the HOLE FRACTION: the share of pixels in the middle of the image
-with no reading within 1 m. A big hole means a cup is there.
+We look at it the way Drew's text map does: the image is split into cells of
+10 x 20 pixels, and each cell becomes a character by how many of its 200 pixels
+have a reading within 1 m (" .:nhBXWW": blank = almost none, W = almost all).
 
-Only the middle of the image counts: the left edge of a RealSense depth image never
-has readings, and the bottom rows vary (in `img` they are blank with or without
-a cup in the middle).
+  * EMPTY spot: mostly W's with some B's.
+  * CUP there: a patch of blank cells (" " or ".") in the middle.
+
+So we count the BLANK CELLS in the middle of the map. A B cell is still 63-75% read,
+so it never counts as blank: an empty spot gives about 0 blank cells, a cup about
+a quarter of the middle or more (Drew's maps in `img`).
+
+Only the middle counts: the left edge of a RealSense depth image never has readings,
+and the bottom rows vary (in `img` they are blank with or without a cup).
 
     camera = open_camera()            # None if there is no camera: then no checking
     if camera.cup_present("cup 1"):
         ... grab it ...
     camera.stop()
 
-Calibrate CUP_HOLE_FRACTION with   python cup_camera.py   (with and without a cup).
+Check the numbers with   python cup_camera.py   (with and without a cup).
 """
 
 import numpy as np
 
-# A cup is there when at least this share of the middle of the image has no reading.
-# Drew's maps (img) give 27% with a cup at all three camera poses. Measure an EMPTY
-# spot too and set this halfway between the two.
-CUP_HOLE_FRACTION = 0.15
+# A cup is there when at least this share of the middle cells is blank.
+# Drew's cup maps give 27-30%; an empty spot (W's and B's) gives about 0%.
+CUP_BLANK_FRACTION = 0.10
 
 FAR = 1.0                  # a reading this far or farther counts as "no reading" [m] (as in the text map)
-MIDDLE_ROWS = (80, 360)    # y range of the middle of the 640 x 480 image [pixels]
-MIDDLE_COLS = (160, 480)   # x range
+CELL = (20, 10)            # cell size in pixels (rows, columns), as in the text map
+BLANK_BELOW = 50           # a cell is blank with fewer readings than this (out of 200): " " or "."
+MIDDLE_ROWS = (4, 18)      # middle of the map, in cells: y 80-359 ...
+MIDDLE_COLS = (16, 48)     # ... and x 160-479 of the 640 x 480 image
 WARMUP_FRAMES = 15         # skip the first frames while the camera's exposure settles
 FRAMES = 5                 # take the median over a few frames: one noisy frame does not decide
+CHARS = " .:nhBXWW"
 
 
-def hole_fraction(depth_m):
-    """Share (0..1) of the middle of a depth image [m] with no reading within FAR."""
-    middle = depth_m[MIDDLE_ROWS[0]:MIDDLE_ROWS[1], MIDDLE_COLS[0]:MIDDLE_COLS[1]]
-    return float(np.mean((middle <= 0) | (middle >= FAR)))
+def cell_counts(depth_m):
+    """For every 10 x 20 pixel cell: how many pixels have a reading within FAR (0-200)."""
+    near = (depth_m > 0) & (depth_m < FAR)
+    h, w = near.shape
+    ch, cw = CELL
+    return near[:h - h % ch, :w - w % cw].reshape(h // ch, ch, w // cw, cw).sum(axis=(1, 3))
 
 
-def is_cup(fraction, threshold=CUP_HOLE_FRACTION):
+def blank_fraction(depth_m):
+    """Share (0..1) of the middle cells that are blank (fewer than BLANK_BELOW readings)."""
+    middle = cell_counts(depth_m)[MIDDLE_ROWS[0]:MIDDLE_ROWS[1], MIDDLE_COLS[0]:MIDDLE_COLS[1]]
+    return float(np.mean(middle < BLANK_BELOW))
+
+
+def is_cup(fraction, threshold=CUP_BLANK_FRACTION):
     return fraction >= threshold
 
 
 def text_map(depth_m):
-    """
-    Drew's text picture of a depth image, computed with numpy: one character per
-    10 x 20 pixels, darker = more pixels with a reading within FAR, blank = none.
-    """
-    near = (depth_m > 0) & (depth_m < FAR)
-    h, w = near.shape
-    counts = near[:h - h % 20, :w - w % 10].reshape(h // 20, 20, w // 10, 10).sum(axis=(1, 3))
-    chars = " .:nhBXWW"
-    return "\n".join("".join(chars[min(c // 25, 8)] for c in row) for row in counts)
+    """Drew's text picture of a depth image: one character per cell, blank = no readings."""
+    return "\n".join("".join(CHARS[min(c // 25, 8)] for c in row) for row in cell_counts(depth_m))
 
 
 class CupCamera:
@@ -88,14 +98,14 @@ class CupCamera:
         return np.asanyarray(depth.get_data()) * depth.get_units()
 
     def measure(self):
-        """Median hole fraction over FRAMES frames."""
-        return float(np.median([hole_fraction(self.depth_image()) for _ in range(FRAMES)]))
+        """Median blank-cell fraction over FRAMES frames."""
+        return float(np.median([blank_fraction(self.depth_image()) for _ in range(FRAMES)]))
 
     def cup_present(self, name="cup"):
         fraction = self.measure()
         found = is_cup(fraction)
-        print(f"Camera: {name}: {fraction:.0%} of the middle has no reading -> "
-              f"{'cup found' if found else 'NO cup'} (cup if at least {CUP_HOLE_FRACTION:.0%})")
+        print(f"Camera: {name}: {fraction:.0%} of the middle cells are blank -> "
+              f"{'cup found' if found else 'NO cup'} (cup if at least {CUP_BLANK_FRACTION:.0%})")
         return found
 
 
@@ -114,15 +124,15 @@ def open_camera():
 
 if __name__ == "__main__":
     # Calibration: put the robot at a camera pose, then press Enter with a cup there
-    # and again with the spot empty. Set CUP_HOLE_FRACTION halfway between.
+    # and again with the spot empty. CUP_BLANK_FRACTION should lie between the two.
     camera = CupCamera().start()
     try:
         while True:
             input("Press Enter to measure (Ctrl+C to stop)")
             print(text_map(camera.depth_image()))
             f = camera.measure()
-            print(f"Hole fraction in the middle: {f:.0%} -> {'cup' if is_cup(f) else 'no cup'} "
-                  f"with CUP_HOLE_FRACTION = {CUP_HOLE_FRACTION:.0%}")
+            print(f"Blank cells in the middle: {f:.0%} -> {'cup' if is_cup(f) else 'no cup'} "
+                  f"with CUP_BLANK_FRACTION = {CUP_BLANK_FRACTION:.0%}")
     except KeyboardInterrupt:
         pass
     finally:
