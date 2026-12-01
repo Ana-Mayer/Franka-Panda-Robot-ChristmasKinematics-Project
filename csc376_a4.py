@@ -12,12 +12,13 @@ import ik_moves    # straight-line moves with our own IK, and putting the spoon 
 import course_concepts  # our DH/PoE FK, Jacobian, IK, collision check and tracking, see course_concepts.py
 import cup_camera       # depth camera: is the cup really there? see cup_camera.py
 
-# Where the robot holds the camera above each cup's spot to check for it (one per cup,
-# in the order of cup_values). None = 15 cm straight above that cup's grasp pose, same
-# hand orientation. Teach real ones (camera looking down at the cup) with
-# record_joint_config.py and paste the joint angles here.
-CUP_LOOK_POSES = [None, None, None]
-LOOK_HEIGHT = 0.15  # [m], for the None default
+# Where the robot holds the depth camera to check each cup's spot (Drew's taught
+# poses, in the order of cup_values)
+CUP_LOOK_POSES = [
+    [0.0494, -0.5326, -0.1448, -2.8835, -0.1001, 2.0744, 0.8117],   # cup 1
+    [0.054, -0.2544, -0.1225, -2.669, -0.0406, 1.9801, 0.7416],     # cup 2
+    [0.0429, -0.4436, 0.3092, -2.7697, 0.2838, 1.9792, 0.9286],     # cup 3
+]
 
 # Speed presets for move_arm: (velocity, acceleration, jerk) 
 FAST = (0.15, 0.05, 0.10)     # free moves: nothing in the gripper, or an empty spoon
@@ -90,13 +91,11 @@ def main():
         se3_target = panda_rtb_model.fkine([ 0.1034  ,0.9171 ,-0.0998, -1.8636, 0.0514 , 1.19   , 0.7142])
         move_arm(motion_generator, csc376_franky_robot, se3_target, *FAST)
 
-        # Look at the cup's spot with the depth camera; no cup there -> skip to the next cup
-        # (the shelf is not turned either, so the next cup goes to the same free place)
+        # Look at the cup's spot with the depth camera. A cup shows up as a hole with no
+        # reading; no cup there -> skip to the next cup (the shelf is not turned either,
+        # so the next cup goes to the same free place on it)
         if camera is not None:
-            if CUP_LOOK_POSES[i] is None:
-                se3_target = SE3.Tz(LOOK_HEIGHT) * panda_rtb_model.fkine(cup_values[i])
-            else:
-                se3_target = panda_rtb_model.fkine(CUP_LOOK_POSES[i])
+            se3_target = panda_rtb_model.fkine(CUP_LOOK_POSES[i])
             move_arm(motion_generator, csc376_franky_robot, se3_target, *CAREFUL)
             if not camera.cup_present(f"cup {i + 1}"):
                 continue
