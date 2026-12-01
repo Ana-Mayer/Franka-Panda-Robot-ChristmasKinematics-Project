@@ -15,7 +15,7 @@ import cup_camera       # depth camera: is the cup really there? see cup_camera.
 # Where the robot holds the depth camera to check each cup's spot (Drew's taught
 # poses, in the order of cup_values)
 CUP_LOOK_POSES = [
-    [0.0494, -0.5326, -0.1448, -2.8835, -0.1001, 2.0744, 0.8117],   # cup 1
+    [-0.0303, -0.2298, -0.3804, -2.6142, -0.2534,  1.9816,  0.5477],   # cup 1
     [0.054, -0.2544, -0.1225, -2.669, -0.0406, 1.9801, 0.7416],     # cup 2
     [0.0429, -0.4436, 0.3092, -2.7697, 0.2838, 1.9792, 0.9286],     # cup 3
 ]
